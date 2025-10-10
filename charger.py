@@ -83,9 +83,13 @@ class ChargePoint(cp):
             self.connectors[1]["status"] = ChargePointStatus.available
             self.connectors[2]["status"] = ChargePointStatus.available
             self.interval = response.interval
-            await asyncio.gather(
+            asyncio.create_task(
                 self.heartbeat(),
+            )
+            asyncio.create_task(
                 self.status_notification(1, self.connectors[1]["status"]),
+            )
+            asyncio.create_task(
                 self.status_notification(2, self.connectors[2]["status"]),
             )
 
@@ -222,10 +226,13 @@ class ChargePoint(cp):
 
     async def status_notification(self, connector_id, status):
         request = call.StatusNotification(
+            info="",
             connector_id=connector_id,
             error_code=ChargePointErrorCode.no_error,
             status=status,
             timestamp=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S") + "Z",
+            vendor_error_code="",
+            vendor_id="",
         )
 
         await self.call(request)
