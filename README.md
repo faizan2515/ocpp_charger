@@ -50,6 +50,29 @@ Type these while it runs:
 A session started from the dashboard needs no command here. When the battery is full the car stops
 drawing power, and the session stays open until somebody stops it.
 
+## Code
+
+`charger.py` only starts the `simulator` package:
+
+```
+simulator/
+  cli.py                options and startup
+  connection.py         the WebSocket: connect, reconnect, `Link`
+  console.py            the commands of the driver
+  charger.py            `Charger`: its state, sending messages, boot, heartbeat, reset
+  transactions.py       authorize, start, charge, meter values, stop, unplug
+  charging_profiles.py  smart charging: which limit applies now
+  configuration.py      the configuration keys and their defaults
+  connector.py          state of one connector
+  constants.py, utils.py
+  handlers/             replies to the central system, one file per OCPP feature profile:
+                        core, firmware, local_list, reservation, smart_charging, remote_trigger
+```
+
+`Link` is one connection and is replaced after every reconnect. `Charger` outlives it, so anything
+that must survive a lost connection belongs there. To answer an operation differently, change its
+`@on` method in `handlers/`; what the charger does after its reply goes in the `@after` method.
+
 ## Simplified
 
 - Firmware updates and diagnostics only send their status messages; no file is transferred.
