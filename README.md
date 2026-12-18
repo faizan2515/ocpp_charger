@@ -77,6 +77,31 @@ central system until it boots again. Either way it sends nothing else until acce
 refuses `TriggerMessage(BootNotification)`, as the errata recommend. When the battery is full the car stops
 drawing power, and the session stays open until somebody stops it.
 
+## Load test
+
+`load.py` runs many chargers in one process to measure a central system. Each is a full `Charger`: it
+boots, answers every request and sends heartbeats, and its connectors charge part of the time. The
+dashboard's chargers must exist, so `setup` creates them through its API, in an account of their own:
+
+```bash
+venv\Scripts\python load.py setup --count 1000             # writes load-chargers.json
+venv\Scripts\python load.py run --duration 600 --ramp 20   # connects 20 a second, then measures
+venv\Scripts\python load.py teardown                      # deletes the chargers and tags
+```
+
+`run` prints a line every 10 seconds and a table per action at the end:
+
+```
+   200s  online 1000/1000  charging 600  55.2 msg/s  p50 22ms  p95 80ms  p99 130ms  max 200ms  timeouts 0  connect errors +0  client lag 14ms
+```
+
+The reply times are the server's as the chargers see them. If `client lag` grows beyond a few tens of
+milliseconds, this process is the bottleneck, not the server: share the file between processes or
+machines with `--part 1/4`, `--part 2/4`, ... The load comes from `--busy` (the share of time each
+connector charges), `--session` (minutes), `--meter-interval` and the heartbeat interval given at
+`setup` (`--interval`, 300 seconds). One machine can open only about 16,000 connections to one server
+address (its free ports), so go beyond that from several machines.
+
 ## Code
 
 `charger.py` only starts the `simulator` package:
@@ -84,6 +109,7 @@ drawing power, and the session stays open until somebody stops it.
 ```
 simulator/
   cli.py                options and startup
+  load.py               load test: setup, run and teardown of many chargers
   connection.py         the WebSocket: connect, reconnect, `Link`
   console.py            the commands of the driver
   charger.py            `Charger`: its state, sending messages, boot, heartbeat, reset

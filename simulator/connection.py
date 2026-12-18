@@ -4,6 +4,7 @@ import asyncio
 import base64
 import json
 import logging
+import time
 
 import websockets
 from ocpp.v16 import ChargePoint
@@ -44,6 +45,28 @@ class Link(
 
     async def disconnect(self):
         await self._connection.close()
+
+    async def call(self, payload, *args, **kwargs):
+        stats = self.charger.stats
+        if not stats:
+            return await super().call(payload, *args, **kwargs)
+        action = type(payload).__name__.removesuffix("Payload")
+        started = time.monotonic()
+        try:
+            response = await super().call(payload, *args, **kwargs)
+        except asyncio.TimeoutError:
+            stats.timeout(action)
+            raise
+        except websockets.ConnectionClosed:
+            raise
+        except Exception:
+            stats.error(action)
+            raise
+        if response is None:  # a CALLERROR
+            stats.error(action)
+        else:
+            stats.reply(action, time.monotonic() - started)
+        return response
 
     async def route_message(self, raw_msg):
         try:
@@ -93,6 +116,8 @@ async def connection_loop(charger):
             logger.info("Connection closed")
         except Exception as e:
             logger.error(f"Connection failed: {e}")
+            if charger.stats:
+                charger.stats.connection_failed(e)
         finally:
             charger.online.clear()
             if boot:

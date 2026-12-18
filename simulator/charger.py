@@ -40,6 +40,7 @@ class Charger(TransactionsMixin):
         self.profiles = ChargingProfiles()
         self.config = default_configuration(options)
         self.tasks = set()
+        self.stats = None  # load mode: measures the replies of the server
 
     # ---- Plumbing ----
 
@@ -91,7 +92,13 @@ class Charger(TransactionsMixin):
         """Boot and report every connector, then release queued messages."""
         while True:
             self.boot_now.clear()
-            response = await link.call(self.boot_request())
+            try:
+                response = await link.call(self.boot_request())
+            except asyncio.TimeoutError:
+                # No reply: a busy central system. Try again, as chargers do.
+                logger.warning("No reply to BootNotification, booting again in 10s")
+                await asyncio.sleep(10)
+                continue
             self.registration = response.status
             if response.status == RegistrationStatus.accepted:
                 break
