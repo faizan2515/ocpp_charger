@@ -41,6 +41,7 @@ class Charger(TransactionsMixin):
         self.config = default_configuration(options)
         self.tasks = set()
         self.stats = None  # load mode: measures the replies of the server
+        self.answers = {}  # action: reply to its next request, set with `answer`
 
     # ---- Plumbing ----
 

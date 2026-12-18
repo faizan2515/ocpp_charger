@@ -73,6 +73,14 @@ class Link(
             message = json.loads(raw_msg)
         except ValueError:
             message = None
+        if (
+            isinstance(message, list)
+            and len(message) > 3
+            and message[0] == 2
+            and message[2] in self.charger.answers
+        ):
+            await self._answer(message[1], self.charger.answers.pop(message[2]))
+            return
         if isinstance(message, list) and len(message) > 2:
             payload = message[2]
             if message[0] == 3 and isinstance(payload, dict) and "currentTime" in payload:
@@ -87,6 +95,18 @@ class Link(
                 logger.info("Rejected: request of the central system ignored")
                 return
         await super().route_message(raw_msg)
+
+    async def _answer(self, unique_id, answer):
+        """A reply set with the console command `answer`, instead of the handler's."""
+        kind, value = answer
+        if kind == "silent":
+            logger.info("Not answering, as asked")
+            return
+        if kind == "error":
+            reply = [4, unique_id, value, "Simulated error", {}]
+        else:
+            reply = [3, unique_id, value]
+        await self._send(json.dumps(reply))
 
 
 def auth_headers(charger):

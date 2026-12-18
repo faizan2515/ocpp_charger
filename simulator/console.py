@@ -1,6 +1,7 @@
 """Console commands that act as the driver standing at the charger."""
 
 import asyncio
+import json
 import sys
 import threading
 
@@ -14,6 +15,11 @@ HELP = """
   data <vendor> [message] [data...]
                            send a DataTransfer to the central system, e.g.
                            data com.amplytic Echo hello
+  answer <action> <reply>  reply differently to the next request of an action:
+                           answer Reset Rejected       {"status": "Rejected"}
+                           answer Reset error NotImplemented   a CALLERROR
+                           answer Reset silent         no reply at all
+                           answer Reset json {"status": "Nope"}   any payload
   drop                     lose the connection (transactions keep running)
   status                   show the connectors
   quit
@@ -38,6 +44,8 @@ async def run_command(charger, line):
         elif name == "swipe":
             connector = charger.connectors[int(args[0])]
             charger.spawn(charger.swipe(connector, args[1]))
+        elif name == "answer":
+            print(f"Next {args[0]}: {set_answer(charger, args[0], args[1:])}", flush=True)
         elif name == "data":
             charger.spawn(data_transfer(charger, args[0], *args[1:2], " ".join(args[2:])))
         elif name in ("unplug", "fault", "clear"):
@@ -45,9 +53,23 @@ async def run_command(charger, line):
             charger.spawn(getattr(charger, name)(connector))
         elif name:
             print(HELP, flush=True)
-    except (IndexError, KeyError, ValueError):
+    except (IndexError, KeyError, ValueError):  # json errors are ValueErrors
         print(HELP, flush=True)
     return True
+
+
+def set_answer(charger, action, words):
+    kind = words[0]
+    if kind == "silent":
+        answer = ("silent", None)
+    elif kind == "error":
+        answer = ("error", words[1])
+    elif kind == "json":
+        answer = ("result", json.loads(" ".join(words[1:])))
+    else:
+        answer = ("result", {"status": kind})
+    charger.answers[action] = answer
+    return " ".join(words)
 
 
 async def data_transfer(charger, vendor_id, message_id=None, data=""):

@@ -45,6 +45,7 @@ Type these while it runs:
 | `unplug 1` | pulls the cable after a session, without waiting for `--finishing-time` |
 | `fault 1` / `clear 1` | connector 1 gets a ground failure / is repaired |
 | `data com.amplytic Echo hello` | sends a DataTransfer (vendorId, messageId, data) and prints the reply |
+| `answer Reset Rejected` | replies differently to the next request of an action: a status, `error NotImplemented` (a CALLERROR), `silent` (no reply) or `json {...}` (any payload) |
 | `drop` | loses the connection, then reconnects |
 | `status` | prints the state of the connectors |
 | `quit` | switches the charger off |
@@ -77,6 +78,29 @@ central system until it boots again. Either way it sends nothing else until acce
 refuses `TriggerMessage(BootNotification)`, as the errata recommend. When the battery is full the car stops
 drawing power, and the session stays open until somebody stops it.
 
+## End-to-end tests
+
+The `e2e` package tests a running central system (Amplytic Cloud) together with the simulator. Start the
+backend first; each suite registers test accounts of its own (`e2e-...@example.com`) and deletes its
+chargers at the end.
+
+```bash
+venv\Scripts\python -m e2e                      # all suites, about 4 minutes
+venv\Scripts\python -m e2e answers protocol     # some of them
+venv\Scripts\python -m unittest                 # the simulator's own tests, no server needed
+```
+
+| Suite | What it checks |
+| --- | --- |
+| `commands` | every command of the central system, remote and local sessions, reservations, reset, faults, reports, tenant isolation |
+| `security` | charger passwords, boot registration (Pending, Rejected), `ConcurrentTx` |
+| `data` | the WebSocket handshake, power limits, the local list, DataTransfer both ways |
+| `answers` | the rarer answers of a charger: every refusal, CALLERRORs, no reply, invalid replies, each `TriggerMessage` |
+| `protocol` | OCPP-J framing over a raw WebSocket: broken frames, unknown actions, payloads that break the schema and their CALLERROR codes, repeated message ids, unknown transactions |
+
+It prints `ok` or `FAIL` per check and a summary, and exits with 1 if anything failed. The simulators' output
+goes to `e2e-logs/`. Options: `--api` and `--ws` for another server, `--logs` for another folder.
+
 ## Load test
 
 `load.py` runs many chargers in one process to measure a central system. Each is a full `Charger`: it
@@ -104,9 +128,12 @@ address (its free ports), so go beyond that from several machines.
 
 ## Code
 
-`charger.py` only starts the `simulator` package:
+`charger.py` only starts the `simulator` package; `e2e` and `tests` test with it:
 
 ```
+e2e/                    end-to-end tests of a central system (`python -m e2e`)
+  common.py             the API, simulators, checks; one file per suite
+tests/                  unit tests of the simulator (`python -m unittest`)
 simulator/
   cli.py                options and startup
   load.py               load test: setup, run and teardown of many chargers
