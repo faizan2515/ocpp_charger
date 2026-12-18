@@ -115,3 +115,24 @@ def run(t):
                                               and sim.log().count("Accepted by the central system") >= 3, 80), sim.log()[-500:])
     s, task = t.command(f"/chargers/{P}/reset/", {"type": "Soft"})
     t.ok("commands work again", s == 200 and task["ocpp_status"] == "Accepted", (s, task))
+
+    # ---- A charger that boots only once (as EVerest does) ----
+    O, KEY4 = t.new_charger("Boots once")
+    once = t.simulator(O, KEY4, *sim_options, "--boot-once", label="once")
+    t.ok("boots once and is accepted", t.wait(lambda: t.charger(O)["registration_status"] == "Accepted" and conn(O, 1) == "Available", 60), once.log()[-400:])
+    s, b = t.post(f"/chargers/{O}/disable/")
+    t.ok("disabled", s == 200 and b["registration_status"] == "Rejected", (s, b))
+    t.ok("reconnects without a boot", t.wait(lambda: "Reconnected without booting" in once.log() and t.charger(O)["is_connected"], 30), once.log()[-400:])
+    boots = lambda: [a["action"] for a in t.activities(O)].count("BootNotification")
+    booted = boots()  # Pending, then the boot the server asked for
+    s, b = t.post(f"/chargers/{O}/enable/")
+    t.ok("enabled: Pending", s == 200 and b["registration_status"] == "Pending", (s, b))
+    t.ok("set up without a boot and accepted", t.wait(lambda: t.charger(O)["registration_status"] == "Accepted" and t.charger(O)["is_connected"], 60), once.log()[-500:])
+    t.ok("never booted again", boots() == booted, (booted, boots()))
+    actions = [a["action"] for a in t.activities(O)]
+    t.ok("server read its configuration and asked for its statuses", "GetConfiguration" in actions and "TriggerMessage" in actions, actions[:15])
+    t.ok("its statuses accepted again", t.wait(lambda: conn(O, 1) == "Available" and conn(O, 2) == "Available", 30))
+    s, task = t.command(f"/chargers/{O}/reset/", {"type": "Soft"})
+    t.ok("commands work", s == 200 and task["ocpp_status"] == "Accepted", (s, task))
+    t.ok("boots after a reset", t.wait(lambda: boots() == booted + 1 and t.charger(O)["registration_status"] == "Accepted", 30), boots())
+    once.kill()

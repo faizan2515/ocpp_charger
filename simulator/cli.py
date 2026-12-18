@@ -25,6 +25,23 @@ def parse_options():
         type=auth_key,
         help="AuthorizationKey, 40 hexadecimal characters, for HTTP Basic authentication",
     )
+    parser.add_argument(
+        "--profile",
+        type=int,
+        choices=(0, 1, 2, 3),
+        help="security profile to start with; default 1 with --password, else 0",
+    )
+    parser.add_argument(
+        "--tls-url",
+        default="wss://127.0.0.1:8443/ws/ocpp",
+        help="where to connect with security profiles 2 and 3",
+    )
+    parser.add_argument(
+        "--serial", default="20430034", help="serial number, the CN of its certificates"
+    )
+    parser.add_argument(
+        "--cpo-name", default="", help="CpoName, the O of its certificate requests"
+    )
     parser.add_argument("--connectors", type=int, default=2)
     parser.add_argument(
         "--meter-interval", type=int, default=10, help="seconds between meter values"
@@ -50,7 +67,15 @@ def parse_options():
     parser.add_argument(
         "--retry", type=float, default=5, help="seconds between connection attempts"
     )
-    return parser.parse_args()
+    parser.add_argument(
+        "--boot-once",
+        action="store_true",
+        help="boot only once: after a reconnect, carry on as accepted (as EVerest does)",
+    )
+    options = parser.parse_args()
+    if options.profile is None:
+        options.profile = 1 if options.password else 0
+    return options
 
 
 async def main(options):

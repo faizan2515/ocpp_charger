@@ -14,13 +14,14 @@ from .charging_profiles import ChargingProfiles
 from .configuration import default_configuration
 from .connector import Connector
 from .constants import VENDOR
+from .security_flows import SecurityMixin
 from .transactions import TransactionsMixin
 from .utils import utc_now
 
 logger = logging.getLogger(__name__)
 
 
-class Charger(TransactionsMixin):
+class Charger(SecurityMixin, TransactionsMixin):
     """
     State and behaviour of the charger. It outlives the WebSocket, so a running
     transaction continues while the charger is offline.
@@ -39,6 +40,7 @@ class Charger(TransactionsMixin):
         self.local_list_version = 0
         self.profiles = ChargingProfiles()
         self.config = default_configuration(options)
+        self.init_security(options)
         self.tasks = set()
         self.stats = None  # load mode: measures the replies of the server
         self.answers = {}  # action: reply to its next request, set with `answer`
@@ -91,7 +93,14 @@ class Charger(TransactionsMixin):
 
     async def on_connected(self, link):
         """Boot and report every connector, then release queued messages."""
-        while True:
+        # Like EVerest with --boot-once: accepted before, so a reconnect only
+        # reports the connectors
+        boot = not (
+            self.options.boot_once and self.registration == RegistrationStatus.accepted
+        )
+        if not boot:
+            logger.info("Reconnected without booting: accepted before")
+        while boot:
             self.boot_now.clear()
             try:
                 response = await link.call(self.boot_request())
@@ -112,11 +121,13 @@ class Charger(TransactionsMixin):
             except asyncio.TimeoutError:
                 pass
 
-        self.interval = response.interval
-        self.config["HeartbeatInterval"][0] = str(response.interval)
+        if boot:
+            self.interval = response.interval
+            self.config["HeartbeatInterval"][0] = str(response.interval)
         self.link = link
         self.online.set()
-        logger.info("Accepted by the central system")
+        self.security.fallback = None  # the new profile works
+        logger.info(f"Accepted by the central system (security profile {self.security.profile})")
         await link.call(
             call.StatusNotification(
                 connector_id=0,
@@ -127,13 +138,16 @@ class Charger(TransactionsMixin):
         )
         for connector in self.connectors.values():
             await self.send_status(connector)
+        if self.boot_reason:
+            reason, self.boot_reason = self.boot_reason, None
+            await self.security_event(reason)
 
-    @staticmethod
-    def boot_request():
+    def boot_request(self):
+        serial = self.options.serial
         return call.BootNotification(
-            charge_box_serial_number="20430034",
+            charge_box_serial_number=serial,
             charge_point_model="G-PC1Z5BZ40",
-            charge_point_serial_number="20430034",
+            charge_point_serial_number=serial,
             charge_point_vendor=VENDOR,
             firmware_version="6.0:6.0",
             iccid="89852121912174784767",
@@ -154,6 +168,8 @@ class Charger(TransactionsMixin):
                 await self.stop_transaction(connector, reason, finish=False)
                 connector.status = ChargePointStatus.available
         logger.info(f"{kind} reset, rebooting")
+        self.boot_reason = "ResetOrReboot"
+        self.registration = None  # a reboot: it boots, also with --boot-once
         await self.link.disconnect()
 
     # ---- At the charger itself ----

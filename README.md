@@ -27,6 +27,10 @@ venv\Scripts\python charger.py --id CP-000001
 | `--id` | `CP-000001` | charge point ID |
 | `--url` | `ws://127.0.0.1:8000/ws/ocpp` | central system, without the ID |
 | `--password` | none | the charger's password (`AuthorizationKey`, 40 hex characters), shown by the dashboard |
+| `--profile` | 1 with a password, else 0 | security profile it starts with (0–3) |
+| `--tls-url` | `wss://127.0.0.1:8443/ws/ocpp` | central system for profiles 2 and 3 (the TLS proxy) |
+| `--serial` | `20430034` | serial number, the CN of its certificates |
+| `--cpo-name` | empty | `CpoName`, the O of its certificate requests |
 | `--connectors` | `2` | number of connectors |
 | `--meter-interval` | `10` | seconds between meter values |
 | `--speed` | `1` | multiplies the delivered energy, to fill a battery sooner |
@@ -34,6 +38,7 @@ venv\Scripts\python charger.py --id CP-000001
 | `--suspend-chance` | `0.05` | chance per meter interval that charging pauses; `0` for repeatable tests |
 | `--finishing-time` | `120` | seconds until the driver unplugs after a session |
 | `--retry` | `5` | seconds between connection attempts |
+| `--boot-once` | off | boot only at start (and after a reset): a reconnect carries on as accepted, as EVerest does |
 
 ## Act as the driver
 
@@ -45,6 +50,8 @@ Type these while it runs:
 | `unplug 1` | pulls the cable after a session, without waiting for `--finishing-time` |
 | `fault 1` / `clear 1` | connector 1 gets a ground failure / is repaired |
 | `data com.amplytic Echo hello` | sends a DataTransfer (vendorId, messageId, data) and prints the reply |
+| `security TamperDetectionActivated Cover opened` | sends a SecurityEventNotification (type, optional info) |
+| `sign` / `sign-v2g` | asks for a new charge point certificate / ISO 15118 certificate (Plug & Charge) |
 | `answer Reset Rejected` | replies differently to the next request of an action: a status, `error NotImplemented` (a CALLERROR), `silent` (no reply) or `json {...}` (any payload) |
 | `drop` | loses the connection, then reconnects |
 | `status` | prints the state of the connectors |
@@ -78,6 +85,24 @@ central system until it boots again. Either way it sends nothing else until acce
 refuses `TriggerMessage(BootNotification)`, as the errata recommend. When the battery is full the car stops
 drawing power, and the session stays open until somebody stops it.
 
+## Security extension
+
+The simulator speaks the OCPP 1.6 security whitepaper (edition 3) and the OCA Plug & Charge note:
+
+- **Profiles.** 0 is no password, 1 a password, 2 a password over TLS (`--tls-url`), 3 TLS with a
+  client certificate. `ChangeConfiguration SecurityProfile` switches after the reply; after three failed
+  attempts with the new profile it falls back to the old one (A05.FR.07). TLS trusts only the
+  central system roots installed on it.
+- **Certificates.** `SignCertificate` sends a CSR with CN = serial and O = `CpoName`; `CertificateSigned`
+  installs the chain if it fits its own key. `InstallCertificate`, `GetInstalledCertificateIds` and
+  `DeleteCertificate` manage roots, with hashes it calculates itself.
+- **Logs and signed firmware.** `GetLog` and `SignedUpdateFirmware` send their status messages; a firmware
+  signature is checked against the signing certificate. The location markers `bad-signature`,
+  `fail-download` and `fail-install` test failures. `ExtendedTriggerMessage` triggers any of them.
+- **Plug & Charge.** DataTransfer with vendorId `org.openchargealliance.iso15118pnc` carries the
+  ISO 15118 versions of the certificate messages; a `TriggerMessage` there makes it ask for a new V2G
+  certificate.
+
 ## End-to-end tests
 
 The `e2e` package tests a running central system (Amplytic Cloud) together with the simulator. Start the
@@ -85,7 +110,7 @@ backend first; each suite registers test accounts of its own (`e2e-...@example.c
 chargers at the end.
 
 ```bash
-venv\Scripts\python -m e2e                      # all suites, about 4 minutes
+venv\Scripts\python -m e2e                      # all suites, about 5 minutes
 venv\Scripts\python -m e2e answers protocol     # some of them
 venv\Scripts\python -m unittest                 # the simulator's own tests, no server needed
 ```
@@ -96,6 +121,8 @@ venv\Scripts\python -m unittest                 # the simulator's own tests, no 
 | `security` | charger passwords, boot registration (Pending, Rejected), `ConcurrentTx` |
 | `data` | the WebSocket handshake, power limits, the local list, DataTransfer both ways |
 | `answers` | the rarer answers of a charger: every refusal, CALLERRORs, no reply, invalid replies, each `TriggerMessage` |
+| `certificates` | security profiles and the TLS proxy, certificate requests, roots, security events, logs, signed firmware, `ExtendedTriggerMessage` |
+| `pnc` | Plug & Charge: V2G certificates, ISO 15118 roots, contract certificates and their OCSP status |
 | `protocol` | OCPP-J framing over a raw WebSocket: broken frames, unknown actions, payloads that break the schema and their CALLERROR codes, repeated message ids, unknown transactions |
 
 It prints `ok` or `FAIL` per check and a summary, and exits with 1 if anything failed. The simulators' output
@@ -140,13 +167,16 @@ simulator/
   connection.py         the WebSocket: connect, reconnect, `Link`
   console.py            the commands of the driver
   charger.py            `Charger`: its state, sending messages, boot, heartbeat, reset
+  security.py           profile, TLS, its certificates and installed roots
+  security_flows.py     security events, certificate requests, profile switch, logs, signed firmware
   transactions.py       authorize, start, charge, meter values, stop, unplug
   charging_profiles.py  smart charging: which limit applies now
   configuration.py      the configuration keys and their defaults
   connector.py          state of one connector
   constants.py, utils.py
   handlers/             replies to the central system, one file per OCPP feature profile:
-                        core, firmware, local_list, reservation, smart_charging, remote_trigger
+                        core, firmware, local_list, reservation, smart_charging, remote_trigger,
+                        security (the whitepaper's messages), iso15118 (Plug & Charge over DataTransfer)
 ```
 
 `Link` is one connection and is replaced after every reconnect. `Charger` outlives it, so anything

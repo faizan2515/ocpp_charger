@@ -8,6 +8,13 @@ def default_configuration(options):
         "ChargeProfileMaxStackLevel": ["99", True],
         "ChargingScheduleAllowedChargingRateUnit": ["Current,Power", True],
         "ChargingScheduleMaxPeriods": ["24", True],
+        # Security extension (whitepaper 2.3) and ISO 15118 Plug & Charge
+        "AdditionalRootCertificateCheck": ["false", True],
+        "CertificateSignedMaxChainSize": ["10000", True],
+        "CertificateStoreMaxLength": ["20", True],
+        "CpoName": [options.cpo_name, False],
+        "ISO15118PnCEnabled": ["true", False],
+        "SecurityProfile": [str(options.profile), False],
         "ClockAlignedDataInterval": ["0", False],
         "ConnectionTimeOut": ["60", False],
         "ConnectorPhaseRotation": ["0.RST,1.RST,2.RTS", False],

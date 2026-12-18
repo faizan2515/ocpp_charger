@@ -20,6 +20,10 @@ HELP = """
                            answer Reset error NotImplemented   a CALLERROR
                            answer Reset silent         no reply at all
                            answer Reset json {"status": "Nope"}   any payload
+  security <type> [info]   send a SecurityEventNotification, e.g.
+                           security TamperDetectionActivated Cover opened
+  sign                     ask for a new charge point certificate (SignCertificate)
+  sign-v2g                 ask for a new ISO 15118 certificate (Plug & Charge)
   drop                     lose the connection (transactions keep running)
   status                   show the connectors
   quit
@@ -35,7 +39,19 @@ async def run_command(charger, line):
         if name == "drop":
             if charger.link:
                 await charger.link.disconnect()
+        elif name == "security":
+            charger.spawn(charger.security_event(args[0], " ".join(args[1:]) or None))
+        elif name == "sign":
+            charger.spawn(charger.sign_certificate())
+        elif name == "sign-v2g":
+            charger.spawn(charger.sign_v2g_certificate())
         elif name == "status":
+            security = charger.security
+            print(
+                f"security profile {security.profile}, certificate "
+                f"{'yes' if security.cp_chain else 'no'}, roots {len(security.roots)}",
+                flush=True,
+            )
             for c in charger.connectors.values():
                 print(
                     f"{c.id}: {c.status} meter={c.meter}Wh tx={c.transaction_id}",

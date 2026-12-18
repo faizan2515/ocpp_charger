@@ -18,6 +18,7 @@ from ocpp.v16.enums import (
 )
 
 from ..constants import VENDOR
+from ..security_flows import PNC_VENDOR
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +62,13 @@ class CoreHandlers:
     async def change_configuration(self, key, value):
         if key == "AuthorizationKey":
             return call_result.ChangeConfiguration(status=self._set_auth_key(value))
+        if key == "SecurityProfile":
+            # Applied once the reply is sent: after_change_configuration
+            ok = self.charger.security.check_profile(value, bool(self.charger.auth_key))
+            self.new_profile = int(value) if ok else None
+            return call_result.ChangeConfiguration(
+                status=ConfigurationStatus.accepted if ok else ConfigurationStatus.rejected
+            )
         entry = self.charger.config.get(key)
         if not entry:
             status = ConfigurationStatus.not_supported
@@ -74,6 +82,12 @@ class CoreHandlers:
                 self.charger.interval = max(int(value), 1)
             status = ConfigurationStatus.accepted
         return call_result.ChangeConfiguration(status=status)
+
+    @after("ChangeConfiguration")
+    async def after_change_configuration(self, key, value):
+        if key == "SecurityProfile" and getattr(self, "new_profile", None):
+            profile, self.new_profile = self.new_profile, None
+            await self.charger.switch_profile(profile)
 
     def _set_auth_key(self, value):
         """Used from the next connection on (OCPP-J 6.2.2)."""
@@ -108,6 +122,11 @@ class CoreHandlers:
         the state of the connectors as JSON, Display shows the data on the
         screen (prints it). Without a messageId the data comes back too.
         """
+        if vendor_id == PNC_VENDOR:
+            status, reply = self.pnc_request(message_id, data)
+            return call_result.DataTransfer(
+                status=status, data=json.dumps(reply) if reply is not None else None
+            )
         if vendor_id != VENDOR:
             return call_result.DataTransfer(status=DataTransferStatus.unknown_vendor_id)
         if message_id in (None, "Echo"):
@@ -133,6 +152,12 @@ class CoreHandlers:
             print(f"[display] {data}", flush=True)
             return call_result.DataTransfer(status=DataTransferStatus.accepted)
         return call_result.DataTransfer(status=DataTransferStatus.unknown_message_id)
+
+    @after("DataTransfer")
+    async def after_data_transfer(self, vendor_id, message_id=None, data=None):
+        if vendor_id == PNC_VENDOR and getattr(self, "pnc_sign_requested", False):
+            self.pnc_sign_requested = False
+            await self.charger.sign_v2g_certificate()
 
     @on("RemoteStartTransaction")
     async def remote_start(self, id_tag, connector_id=None, charging_profile=None):

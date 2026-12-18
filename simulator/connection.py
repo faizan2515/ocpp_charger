@@ -13,9 +13,11 @@ from ocpp.v16.enums import RegistrationStatus
 from .handlers import (
     CoreHandlers,
     FirmwareHandlers,
+    Iso15118Handlers,
     LocalListHandlers,
     RemoteTriggerHandlers,
     ReservationHandlers,
+    SecurityHandlers,
     SmartChargingHandlers,
 )
 
@@ -31,6 +33,8 @@ class Link(
     ReservationHandlers,
     SmartChargingHandlers,
     RemoteTriggerHandlers,
+    SecurityHandlers,
+    Iso15118Handlers,
     ChargePoint,
 ):
     """One WebSocket connection: answers the central system's requests."""
@@ -117,16 +121,30 @@ def auth_headers(charger):
     return {"Authorization": "Basic " + base64.b64encode(credentials).decode()}
 
 
+# Failed attempts with a new security profile before going back to the old one
+PROFILE_ATTEMPTS = 3
+
+
 async def connection_loop(charger):
-    """Connect, and connect again whenever the connection is lost."""
+    """
+    Connect, and connect again whenever the connection is lost. The security
+    profile decides how: 0 plain, 1 with a password, 2 over TLS with a
+    password, 3 over TLS with a client certificate (whitepaper 2).
+    """
     options = charger.options
-    url = f"{options.url.rstrip('/')}/{options.id}/"
+    security = charger.security
+    failures = 0
     while True:
         boot = None
+        profile = security.profile
         try:
             async with websockets.connect(
-                url, subprotocols=[SUBPROTOCOL], additional_headers=auth_headers(charger)
+                security.url(profile) + "/",
+                subprotocols=[SUBPROTOCOL],
+                additional_headers=auth_headers(charger) if profile in (1, 2) else None,
+                ssl=security.ssl_context(profile),
             ) as ws:
+                failures = 0
                 if ws.subprotocol != SUBPROTOCOL:
                     logger.warning(f"The server did not confirm {SUBPROTOCOL}")
                 link = Link(charger, ws)
@@ -138,6 +156,12 @@ async def connection_loop(charger):
             logger.error(f"Connection failed: {e}")
             if charger.stats:
                 charger.stats.connection_failed(e)
+            failures += 1
+            if security.fallback is not None and failures >= PROFILE_ATTEMPTS:
+                # A05.FR.07: the new profile doesn't work, back to the old one
+                logger.warning(f"Security profile {profile} failed, back to {security.fallback}")
+                security.profile, security.fallback = security.fallback, None
+                failures = 0
         finally:
             charger.online.clear()
             if boot:

@@ -260,6 +260,10 @@ def charger_options(entry, options, connectors):
         id=entry["id"],
         url=options.url,
         password=entry["key"],
+        profile=1,
+        tls_url="",
+        serial="20430034",
+        cpo_name="",
         connectors=connectors,
         meter_interval=options.meter_interval,
         finishing_time=options.finishing_time,
@@ -268,6 +272,7 @@ def charger_options(entry, options, connectors):
         battery=60,
         # Spread reconnections, so a server restart isn't met by all at once
         retry=random.uniform(5, 15),
+        boot_once=False,
     )
 
 

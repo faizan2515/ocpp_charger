@@ -17,7 +17,7 @@ import traceback
 
 from .common import ROOT, Suite
 
-SUITES = ["commands", "security", "data", "answers", "protocol"]
+SUITES = ["commands", "security", "data", "answers", "protocol", "certificates", "pnc"]
 
 
 def main():
