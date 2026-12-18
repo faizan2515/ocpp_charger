@@ -30,7 +30,10 @@ class Charger(TransactionsMixin):
         self.options = options
         self.connectors = {n: Connector(n) for n in range(1, options.connectors + 1)}
         self.link = None  # current connection
-        self.online = asyncio.Event()
+        self.online = asyncio.Event()  # connected and accepted
+        self.registration = None  # answer to the last BootNotification
+        self.boot_now = asyncio.Event()  # TriggerMessage(BootNotification)
+        self.auth_key = options.password  # write-only configuration key
         self.interval = 30  # seconds between heartbeats
         self.local_list = {}  # tag in lower case: id_tag_info
         self.local_list_version = 0
@@ -87,10 +90,19 @@ class Charger(TransactionsMixin):
     async def on_connected(self, link):
         """Boot and report every connector, then release queued messages."""
         while True:
+            self.boot_now.clear()
             response = await link.call(self.boot_request())
+            self.registration = response.status
             if response.status == RegistrationStatus.accepted:
                 break
-            await asyncio.sleep(response.interval or 10)
+            # Pending: the central system sets up the charger, and may ask for a
+            # boot sooner. Rejected: it does not talk to the charger meanwhile.
+            wait = response.interval or 10
+            logger.info(f"Registration {response.status}, booting again in {wait}s")
+            try:
+                await asyncio.wait_for(self.boot_now.wait(), wait)
+            except asyncio.TimeoutError:
+                pass
 
         self.interval = response.interval
         self.config["HeartbeatInterval"][0] = str(response.interval)

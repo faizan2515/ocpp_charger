@@ -1,3 +1,7 @@
+import json
+import logging
+import re
+
 from ocpp.routing import after, on
 from ocpp.v16 import call_result
 from ocpp.v16.enums import (
@@ -14,6 +18,10 @@ from ocpp.v16.enums import (
 )
 
 from ..constants import VENDOR
+
+logger = logging.getLogger(__name__)
+
+AUTH_KEY = re.compile(r"(?:[0-9A-Fa-f]{2}){8,20}")
 
 
 class CoreHandlers:
@@ -51,6 +59,8 @@ class CoreHandlers:
 
     @on("ChangeConfiguration")
     async def change_configuration(self, key, value):
+        if key == "AuthorizationKey":
+            return call_result.ChangeConfiguration(status=self._set_auth_key(value))
         entry = self.charger.config.get(key)
         if not entry:
             status = ConfigurationStatus.not_supported
@@ -65,10 +75,19 @@ class CoreHandlers:
             status = ConfigurationStatus.accepted
         return call_result.ChangeConfiguration(status=status)
 
+    def _set_auth_key(self, value):
+        """Used from the next connection on (OCPP-J 6.2.2)."""
+        if not AUTH_KEY.fullmatch(value):
+            return ConfigurationStatus.rejected
+        self.charger.auth_key = value
+        logger.info(f"New AuthorizationKey {value}: use --password {value}")
+        return ConfigurationStatus.accepted
+
     @on("GetConfiguration")
     async def get_configuration(self, key=None):
         config = self.charger.config
-        requested = key or list(config)
+        # AuthorizationKey is write-only: not reported at all
+        requested = [k for k in key or config if k != "AuthorizationKey"]
         return call_result.GetConfiguration(
             configuration_key=[
                 {"key": k, "value": config[k][0], "readonly": config[k][1]}
@@ -84,9 +103,36 @@ class CoreHandlers:
 
     @on("DataTransfer")
     async def data_transfer(self, vendor_id, message_id=None, data=None):
+        """
+        Vendor messages under vendorId VENDOR: Echo returns the data, GetStatus
+        the state of the connectors as JSON, Display shows the data on the
+        screen (prints it). Without a messageId the data comes back too.
+        """
         if vendor_id != VENDOR:
             return call_result.DataTransfer(status=DataTransferStatus.unknown_vendor_id)
-        return call_result.DataTransfer(status=DataTransferStatus.accepted, data=data)
+        if message_id in (None, "Echo"):
+            return call_result.DataTransfer(
+                status=DataTransferStatus.accepted, data=data
+            )
+        if message_id == "GetStatus":
+            state = {
+                str(c.id): {
+                    "status": c.status,
+                    "meterWh": round(c.meter),
+                    "soc": round(c.soc),
+                    "transactionId": c.transaction_id,
+                }
+                for c in self.charger.connectors.values()
+            }
+            return call_result.DataTransfer(
+                status=DataTransferStatus.accepted, data=json.dumps(state)
+            )
+        if message_id == "Display":
+            if not data:
+                return call_result.DataTransfer(status=DataTransferStatus.rejected)
+            print(f"[display] {data}", flush=True)
+            return call_result.DataTransfer(status=DataTransferStatus.accepted)
+        return call_result.DataTransfer(status=DataTransferStatus.unknown_message_id)
 
     @on("RemoteStartTransaction")
     async def remote_start(self, id_tag, connector_id=None, charging_profile=None):

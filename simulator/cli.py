@@ -3,16 +3,28 @@
 import argparse
 import asyncio
 import logging
+import re
 
 from .charger import Charger
 from .connection import connection_loop
 from .console import console
 
 
+def auth_key(value):
+    if not re.fullmatch(r"(?:[0-9A-Fa-f]{2}){8,20}", value):
+        raise argparse.ArgumentTypeError("16 to 40 hexadecimal characters")
+    return value
+
+
 def parse_options():
     parser = argparse.ArgumentParser(description="OCPP 1.6-J charge point simulator")
     parser.add_argument("--id", default="CP-000001", help="charge point id")
     parser.add_argument("--url", default="ws://127.0.0.1:8000/ws/ocpp")
+    parser.add_argument(
+        "--password",
+        type=auth_key,
+        help="AuthorizationKey, 40 hexadecimal characters, for HTTP Basic authentication",
+    )
     parser.add_argument("--connectors", type=int, default=2)
     parser.add_argument(
         "--meter-interval", type=int, default=10, help="seconds between meter values"

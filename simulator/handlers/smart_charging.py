@@ -6,8 +6,7 @@ from ocpp.v16.enums import (
     GetCompositeScheduleStatus,
 )
 
-from ..constants import MAX_CURRENT, VOLTAGE
-from ..utils import utc_now
+from ..constants import VOLTAGE
 
 
 class SmartChargingHandlers:
@@ -57,25 +56,23 @@ class SmartChargingHandlers:
             return call_result.GetCompositeSchedule(
                 status=GetCompositeScheduleStatus.rejected
             )
-        schedule = self.charger.profiles.active_schedule(connector_id) or {
-            "charging_rate_unit": "A",
-            "charging_schedule_period": [{"start_period": 0, "limit": MAX_CURRENT}],
-        }
-        unit = charging_rate_unit or schedule["charging_rate_unit"]
-        factor = 1
-        if unit != schedule["charging_rate_unit"]:
-            factor = 3 * VOLTAGE if unit == "W" else 1 / (3 * VOLTAGE)
+        connector = self.charger.connectors.get(connector_id)
+        start, periods = self.charger.profiles.composite(
+            connector_id, duration, connector.started_at if connector else None
+        )
+        unit = charging_rate_unit or "A"
+        factor = 3 * VOLTAGE if unit == "W" else 1
         return call_result.GetCompositeSchedule(
             status=GetCompositeScheduleStatus.accepted,
             connector_id=connector_id,
-            schedule_start=utc_now(),
+            schedule_start=start.strftime("%Y-%m-%dT%H:%M:%SZ"),
             charging_schedule={
                 "duration": duration,
+                "start_schedule": start.strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "charging_rate_unit": unit,
                 "charging_schedule_period": [
-                    {**p, "limit": round(p["limit"] * factor, 1)}
-                    for p in schedule["charging_schedule_period"]
-                    if p["start_period"] < duration
+                    {"start_period": offset, "limit": round(limit * factor, 1)}
+                    for offset, limit in periods
                 ],
             },
         )

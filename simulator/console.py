@@ -4,11 +4,16 @@ import asyncio
 import sys
 import threading
 
+from ocpp.v16 import call
+
 HELP = """
   swipe <connector> <tag>  present a card (starts, or stops a running transaction)
   unplug <connector>       drive away after a transaction has finished
   fault <connector>        simulate a ground fault
   clear <connector>        repair the fault
+  data <vendor> [message] [data...]
+                           send a DataTransfer to the central system, e.g.
+                           data com.amplytic Echo hello
   drop                     lose the connection (transactions keep running)
   status                   show the connectors
   quit
@@ -33,6 +38,8 @@ async def run_command(charger, line):
         elif name == "swipe":
             connector = charger.connectors[int(args[0])]
             charger.spawn(charger.swipe(connector, args[1]))
+        elif name == "data":
+            charger.spawn(data_transfer(charger, args[0], *args[1:2], " ".join(args[2:])))
         elif name in ("unplug", "fault", "clear"):
             connector = charger.connectors[int(args[0])]
             charger.spawn(getattr(charger, name)(connector))
@@ -41,6 +48,13 @@ async def run_command(charger, line):
     except (IndexError, KeyError, ValueError):
         print(HELP, flush=True)
     return True
+
+
+async def data_transfer(charger, vendor_id, message_id=None, data=""):
+    reply = await charger.request(
+        call.DataTransfer(vendor_id=vendor_id, message_id=message_id, data=data or None)
+    )
+    print(f"DataTransfer reply: {reply.status} {reply.data or ''}".rstrip(), flush=True)
 
 
 async def console(charger):

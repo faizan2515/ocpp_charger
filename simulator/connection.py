@@ -1,10 +1,13 @@
 """The WebSocket to the central system."""
 
 import asyncio
+import base64
+import json
 import logging
 
 import websockets
 from ocpp.v16 import ChargePoint
+from ocpp.v16.enums import RegistrationStatus
 
 from .handlers import (
     CoreHandlers,
@@ -42,6 +45,34 @@ class Link(
     async def disconnect(self):
         await self._connection.close()
 
+    async def route_message(self, raw_msg):
+        try:
+            message = json.loads(raw_msg)
+        except ValueError:
+            message = None
+        if isinstance(message, list) and len(message) > 2:
+            payload = message[2]
+            if message[0] == 3 and isinstance(payload, dict) and "currentTime" in payload:
+                # A BootNotification reply. Its status applies to the very next
+                # message, which can come before on_connected() sees the reply.
+                self.charger.registration = payload.get("status")
+            elif (
+                message[0] == 2
+                and self.charger.registration == RegistrationStatus.rejected
+            ):
+                # While rejected, a charger does not answer the central system
+                logger.info("Rejected: request of the central system ignored")
+                return
+        await super().route_message(raw_msg)
+
+
+def auth_headers(charger):
+    """HTTP Basic authentication: the raw 20 bytes of the key (OCPP-J 6.2.2)."""
+    if not charger.auth_key:
+        return None
+    credentials = charger.options.id.encode() + b":" + bytes.fromhex(charger.auth_key)
+    return {"Authorization": "Basic " + base64.b64encode(credentials).decode()}
+
 
 async def connection_loop(charger):
     """Connect, and connect again whenever the connection is lost."""
@@ -50,7 +81,9 @@ async def connection_loop(charger):
     while True:
         boot = None
         try:
-            async with websockets.connect(url, subprotocols=[SUBPROTOCOL]) as ws:
+            async with websockets.connect(
+                url, subprotocols=[SUBPROTOCOL], additional_headers=auth_headers(charger)
+            ) as ws:
                 if ws.subprotocol != SUBPROTOCOL:
                     logger.warning(f"The server did not confirm {SUBPROTOCOL}")
                 link = Link(charger, ws)

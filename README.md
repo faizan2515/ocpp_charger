@@ -26,6 +26,7 @@ venv\Scripts\python charger.py --id CP-000001
 | --- | --- | --- |
 | `--id` | `CP-000001` | charge point ID |
 | `--url` | `ws://127.0.0.1:8000/ws/ocpp` | central system, without the ID |
+| `--password` | none | the charger's password (`AuthorizationKey`, 40 hex characters), shown by the dashboard |
 | `--connectors` | `2` | number of connectors |
 | `--meter-interval` | `10` | seconds between meter values |
 | `--speed` | `1` | multiplies the delivered energy, to fill a battery sooner |
@@ -43,11 +44,37 @@ Type these while it runs:
 | `swipe 1 CARD-1` | holds an ID tag to connector 1: starts, or stops the session of that tag |
 | `unplug 1` | pulls the cable after a session, without waiting for `--finishing-time` |
 | `fault 1` / `clear 1` | connector 1 gets a ground failure / is repaired |
+| `data com.amplytic Echo hello` | sends a DataTransfer (vendorId, messageId, data) and prints the reply |
 | `drop` | loses the connection, then reconnects |
 | `status` | prints the state of the connectors |
 | `quit` | switches the charger off |
 
-A session started from the dashboard needs no command here. When the battery is full the car stops
+A session started from the dashboard needs no command here.
+
+DataTransfer from the central system, with the charger's vendor as vendorId: `Echo` returns the data,
+`GetStatus` the state of the connectors as JSON, `Display` prints the data as if on its screen. Other
+messageIds get `UnknownMessageId`, other vendors `UnknownVendorId`.
+
+Charging profiles combine as OCPP 1.6 describes: per purpose the valid profile with the highest stack
+level, a `TxProfile` over the `TxDefaultProfile`, a profile for the connector over one for connector 0,
+and the lowest of that and the `ChargePointMaxProfile` applies. `GetCompositeSchedule` reports it in
+periods of at least a minute.
+
+Firmware updates and diagnostics are only messages; no file is transferred. To test failures, put
+`fail-download`, `fail-install` or `fail-upload` in the location of `UpdateFirmware` or
+`GetDiagnostics`, e.g. `ftp://example.com/fail-install.bin`.
+
+## Password and registration
+
+With `--password`, the charger logs in with HTTP Basic authentication, sending the 20 bytes of the key
+as OCPP-J 1.6 describes. A new key sent by the central system (`ChangeConfiguration AuthorizationKey`)
+is used from the next connection on; the simulator prints it, so you can restart with it. The key is
+write-only: `GetConfiguration` doesn't report it.
+
+When the central system answers a boot with `Pending`, the charger waits for the interval, or until it
+is asked to boot with `TriggerMessage`, and answers requests meanwhile. After `Rejected`, it ignores the
+central system until it boots again. Either way it sends nothing else until accepted. Once accepted, it
+refuses `TriggerMessage(BootNotification)`, as the errata recommend. When the battery is full the car stops
 drawing power, and the session stays open until somebody stops it.
 
 ## Code

@@ -8,6 +8,9 @@ class RemoteTriggerHandlers:
     async def trigger_message(self, requested_message, connector_id=None):
         if connector_id and connector_id not in self.charger.connectors:
             return call_result.TriggerMessage(status=TriggerMessageStatus.rejected)
+        if requested_message == "BootNotification" and self.charger.online.is_set():
+            # Recommended once accepted (OCPP 1.6 errata 3.35)
+            return call_result.TriggerMessage(status=TriggerMessageStatus.rejected)
         return call_result.TriggerMessage(status=TriggerMessageStatus.accepted)
 
     @after("TriggerMessage")
@@ -17,7 +20,7 @@ class RemoteTriggerHandlers:
             c for c in charger.connectors.values() if connector_id in (None, 0, c.id)
         ]
         if requested_message == "BootNotification":
-            await charger.request(charger.boot_request())
+            charger.boot_now.set()  # on_connected boots again
         elif requested_message == "Heartbeat":
             await charger.request(call.Heartbeat())
         elif requested_message == "DiagnosticsStatusNotification":
